@@ -1,0 +1,510 @@
+---
+title: "efid1"
+author: "Aleksandra Witkowska"
+date: "8 10 2024"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r cars}
+#install.packages("readr")
+library(readr)
+#install.packages("lubridate")
+library(lubridate)
+#install.packages("dplyr")
+library(dplyr)
+library(tidyr)
+#install.packages("moments")
+library(moments)
+library(tseries)
+#install.packages("ggplot2")
+library(ggplot2)
+#install.packages("ggcorrplot")
+library(ggcorrplot)
+#install.packages("gridExtra")
+library(gridExtra)
+#install.packages("forecast")
+library(forecast)
+#install.packages("stats")
+library(stats)
+#install.packages("writexl")
+library(writexl)
+```
+
+
+```{r pressure, echo=FALSE}
+dane <- read.csv("^dax_d.csv")
+
+data <- dane[,c("Data", "Zamkniecie")]
+data$Data <- as.Date(data$Data)
+dates <- read.csv("daty.csv")
+colnames(dates)[1] <- "Data"
+dates$Data <- as.Date(dates$Data, format = "%d.%m.%Y")
+dates$NrDnia <- wday(dates$Data)-1
+datyf <- filter(dates, NrDnia > 0 & NrDnia < 6)
+
+datyf$NrTygodnia <- week(datyf$Data)
+
+data1 <- merge(data, datyf, by="Data", all = TRUE)
+
+```
+
+```{r}
+data1 <- data1[-1, ]
+
+data1 <- data1 %>%
+  fill(Zamkniecie, .direction = "down")  
+
+calculate_returns <- function(df) {
+  df %>%
+    arrange(Data) %>%  # Upewniamy się, że dane są posortowane po dacie
+    mutate(
+      Zwykla = (Zamkniecie / lag(Zamkniecie)) - 1,
+      Logarytmiczna = log(Zamkniecie / lag(Zamkniecie))
+    )
+}
+
+poniedzialek <- data1 %>% filter(NrDnia == 1) %>% calculate_returns()
+wtorek <- data1 %>% filter(NrDnia == 2) %>% calculate_returns()
+sroda <- data1 %>% filter(NrDnia == 3) %>% calculate_returns()
+czwartek <- data1 %>% filter(NrDnia == 4) %>% calculate_returns()
+piatek <- data1 %>% filter(NrDnia == 5) %>% calculate_returns()
+
+```
+
+```{r}
+czwartek <- czwartek[-1, ]
+
+final_df <- data.frame(
+  Poniedzialek_Zwykla = poniedzialek$Zwykla,
+  Poniedzialek_Logarytmiczna = poniedzialek$Logarytmiczna,
+  
+  Wtorek_Zwykla = wtorek$Zwykla,
+  Wtorek_Logarytmiczna = wtorek$Logarytmiczna,
+  
+  Sroda_Zwykla = sroda$Zwykla,
+  Sroda_Logarytmiczna = sroda$Logarytmiczna,
+  
+  Czwartek_Zwykla = czwartek$Zwykla,
+  Czwartek_Logarytmiczna = czwartek$Logarytmiczna,
+  
+  Piatek_Zwykla = piatek$Zwykla,
+  Piatek_Logarytmiczna = piatek$Logarytmiczna
+)
+```
+
+```{r}
+poniedzialek <- poniedzialek[-1, ]
+wtorek <- wtorek[-1, ]
+sroda <- sroda[-1, ]
+piatek <- piatek[-1, ]
+czwartek <- czwartek[-1, ]
+
+
+data_long <- rbind(
+  data.frame(Value = poniedzialek$Zwykla, Day = "poniedzialek", Type = "Zwykla"),
+  data.frame(Value = poniedzialek$Logarytmiczna, Day = "poniedzialek", Type = "Logarytmiczna"),
+  data.frame(Value = wtorek$Zwykla, Day = "wtorek", Type = "Zwykla"),
+  data.frame(Value = wtorek$Logarytmiczna, Day = "wtorek", Type = "Logarytmiczna"),
+  data.frame(Value = sroda$Zwykla, Day = "sroda", Type = "Zwykla"),
+  data.frame(Value = sroda$Logarytmiczna, Day = "sroda", Type = "Logarytmiczna"),
+  data.frame(Value = czwartek$Zwykla, Day = "czwartek", Type = "Zwykla"),
+  data.frame(Value = czwartek$Logarytmiczna, Day = "czwartek", Type = "Logarytmiczna"),
+  data.frame(Value = piatek$Zwykla, Day = "piatek", Type = "Zwykla"),
+  data.frame(Value = piatek$Logarytmiczna, Day = "piatek", Type = "Logarytmiczna")
+)
+
+days <- unique(data_long$Day)
+types <- unique(data_long$Type)
+
+for (type in types) {
+  for (day in days) {
+    plot <- ggplot(subset(data_long, Day == day & Type == type), aes(x = 1:nrow(subset(data_long, Day == day & Type == type)), y = Value)) +
+      geom_line() +
+      labs(title = paste(day, type), x = "Indeks", y = type) +
+      theme_minimal()
+    
+    print(plot)
+  }
+}
+
+```
+
+
+```{r}
+
+
+calculate_statistics <- function(df, column_zwykla, column_logarytmiczna) {
+  summary_df <- data.frame(
+    Statystyka = c("Średnia", "Minimum", "Maksimum", "Odch. standardowe", "Skośność", "Kurtoza"),
+    
+    Zwykla = c(
+      mean(df[[column_zwykla]], na.rm = TRUE),
+      min(df[[column_zwykla]], na.rm = TRUE),
+      max(df[[column_zwykla]], na.rm = TRUE),
+      sd(df[[column_zwykla]], na.rm = TRUE),
+      skewness(df[[column_zwykla]], na.rm = TRUE),
+      kurtosis(df[[column_zwykla]], na.rm = TRUE)
+    ),
+    
+    Logarytmiczna = c(
+      mean(df[[column_logarytmiczna]], na.rm = TRUE),
+      min(df[[column_logarytmiczna]], na.rm = TRUE),
+      max(df[[column_logarytmiczna]], na.rm = TRUE),
+      sd(df[[column_logarytmiczna]], na.rm = TRUE),
+      skewness(df[[column_logarytmiczna]], na.rm = TRUE),
+      kurtosis(df[[column_logarytmiczna]], na.rm = TRUE)
+    )
+  )
+  
+  return(summary_df)
+}
+
+poniedzialek_stats <- calculate_statistics(poniedzialek, "Zwykla", "Logarytmiczna")
+wtorek_stats <- calculate_statistics(wtorek, "Zwykla", "Logarytmiczna")
+sroda_stats <- calculate_statistics(sroda, "Zwykla", "Logarytmiczna")
+czwartek_stats <- calculate_statistics(czwartek, "Zwykla", "Logarytmiczna")
+piatek_stats <- calculate_statistics(piatek, "Zwykla", "Logarytmiczna")
+```
+
+```{r}
+# obliczanie statystyk dla pon-pt
+poniedzialek_stats <- calculate_statistics(final_df, "Poniedzialek_Zwykla", "Poniedzialek_Logarytmiczna")
+wtorek_stats <- calculate_statistics(final_df, "Wtorek_Zwykla", "Wtorek_Logarytmiczna")
+sroda_stats <- calculate_statistics(final_df, "Sroda_Zwykla", "Sroda_Logarytmiczna")
+czwartek_stats <- calculate_statistics(final_df, "Czwartek_Zwykla", "Czwartek_Logarytmiczna")
+piatek_stats <- calculate_statistics(final_df, "Piatek_Zwykla", "Piatek_Logarytmiczna")
+
+# stopy zwykłe tabela
+statystyki_zwykle <- data.frame(
+  Statystyka = c("Średnia", "Minimum", "Maksimum", "Odch. standardowe", "Skośność", "Kurtoza"),
+  Poniedzialek = poniedzialek_stats$Zwykla,
+  Wtorek = wtorek_stats$Zwykla,
+  Sroda = sroda_stats$Zwykla,
+  Czwartek = czwartek_stats$Zwykla,
+  Piatek = piatek_stats$Zwykla
+)
+
+# stopy log tabela
+statystyki_logarytmiczne <- data.frame(
+  Statystyka = c("Średnia", "Minimum", "Maksimum", "Odch. standardowe", "Skośność", "Kurtoza"),
+  Poniedzialek = poniedzialek_stats$Logarytmiczna,
+  Wtorek = wtorek_stats$Logarytmiczna,
+  Sroda = sroda_stats$Logarytmiczna,
+  Czwartek = czwartek_stats$Logarytmiczna,
+  Piatek = piatek_stats$Logarytmiczna
+)
+
+print("Statystyki dla stóp zwykłych:")
+print(statystyki_zwykle)
+
+print("Statystyki dla stóp logarytmicznych:")
+print(statystyki_logarytmiczne)
+```
+
+
+```{r}
+# Testy na normalność rozkładu
+
+test_normality <- function(data_column) {
+  shapiro_result <- shapiro.test(data_column)
+  ks_result <- ks.test(data_column, "pnorm", mean = mean(data_column, na.rm = TRUE), sd = sd(data_column, na.rm = TRUE))
+  jb_result <- jarque.bera.test(data_column)
+
+  data.frame(
+    Test = c("Shapiro-Wilk", "Kolmogorov-Smirnov", "Jarque-Bera"),
+    Statystyka = c(shapiro_result$statistic, ks_result$statistic, jb_result$statistic),
+    P_value = c(shapiro_result$p.value, ks_result$p.value, jb_result$p.value)
+  )
+}
+
+# Sprawdzam czy są jeszcze jakieś NA
+#sum(is.na(piatek))
+```
+
+```{r}
+# zwykła - testy normalności dla pon-pt
+poniedzialek_normality <- test_normality(poniedzialek$Zwykla)
+wtorek_normality <- test_normality(wtorek$Zwykla)
+sroda_normality <- test_normality(sroda$Zwykla)
+czwartek_normality <- test_normality(czwartek$Zwykla)
+piatek_normality <- test_normality(piatek$Zwykla)
+
+
+# zwykła - tabela z wynikami testy normalnosci
+wyniki_normalnosci <- list(
+  Poniedzialek = poniedzialek_normality,
+  Wtorek = wtorek_normality,
+  Sroda = sroda_normality,
+  Czwartek = czwartek_normality,
+  Piatek = piatek_normality
+)
+
+
+for (day in names(wyniki_normalnosci)) {
+  cat(paste("\nWyniki testów na normalność rozkładu dla", day, ":\n"))
+  print(wyniki_normalnosci[[day]])
+}
+
+
+# zapis do excela
+#write_xlsx(wyniki_normalnosci, path = "testy_normalnosci_zwykla.xlsx")
+
+
+# logarytmiczna - testy normalności dla pon-pt
+poniedzialek_normality_log <- test_normality(poniedzialek$Logarytmiczna)
+wtorek_normality_log <- test_normality(wtorek$Logarytmiczna)
+sroda_normality_log <- test_normality(sroda$Logarytmiczna)
+czwartek_normality_log <- test_normality(czwartek$Logarytmiczna)
+piatek_normality_log <- test_normality(piatek$Logarytmiczna)
+
+
+# logarytmiczna - tabela z wynikami testy normalnosci
+wyniki_normalnosci_log <- list(
+  Poniedzialek = poniedzialek_normality_log,
+  Wtorek = wtorek_normality_log,
+  Sroda = sroda_normality_log,
+  Czwartek = czwartek_normality_log,
+  Piatek = piatek_normality_log
+)
+
+
+for (day in names(wyniki_normalnosci_log)) {
+  cat(paste("\nWyniki testów normalności dla", day, ":\n"))
+  print(wyniki_normalnosci_log[[day]])
+}
+
+
+# zapis do excela
+#write_xlsx(wyniki_normalnosci_log, path = "testy_normalnosci_log.xlsx")
+
+
+```
+
+
+```{r}
+
+#autokorelacja - korelogram (ten ACF chyba) i jeszcze Ljung Boxa np dla 10 opóźnień
+
+autokorelogram <- function(data, kolumna, max_lag = 20) {
+
+  acf_plot <- Acf(data[[kolumna]], main = paste("ACF dla kolumny", kolumna), lag.max = max_lag)
+
+  return(acf_plot)
+}
+
+acf_poniedzialek_zwykla <- autokorelogram(poniedzialek, "Zwykla")
+acf_poniedzialek_log <- autokorelogram(poniedzialek, "Logarytmiczna")
+
+acf_wtorek_zwykla <- autokorelogram(wtorek, "Zwykla")
+acf_wtorek_log <- autokorelogram(wtorek, "Logarytmiczna")
+
+acf_sroda_zwykla <- autokorelogram(sroda, "Zwykla")
+acf_sroda_log <- autokorelogram(sroda, "Logarytmiczna")
+
+acf_czwartek_zwykla <- autokorelogram(czwartek, "Zwykla")
+acf_czwartek_log <- autokorelogram(czwartek, "Logarytmiczna")
+
+acf_piatek_zwykla <- autokorelogram(piatek, "Zwykla")
+acf_piatek_log <- autokorelogram(piatek, "Logarytmiczna")
+
+# test Ljung-Boxa
+
+test_box_ljung <- function(data, kolumna, max_lag = 10, type = "Ljung-Box", fitdf = 0) {
+  wyniki <- data.frame(Lag = integer(), Statistic = numeric(), p_value = numeric())
+
+  for (lag in 1:max_lag) {
+    wynik_testu <- Box.test(data[[kolumna]], lag = lag, type = type, fitdf = fitdf)
+    wyniki <- rbind(wyniki, data.frame(Lag = lag, Statistic = wynik_testu$statistic, p_value = wynik_testu$p.value))
+  }
+
+  return(wyniki)
+}
+
+wyniki_poniedzialek_zwykla <- test_box_ljung(poniedzialek, "Zwykla", max_lag = 10, type = "Ljung-Box", fitdf = 0)
+
+print(wyniki_poniedzialek_zwykla)
+
+
+box_ljung_poniedzialek_zwykla <- test_box_ljung(poniedzialek, "Zwykla")
+box_ljung_poniedzialek_log <- test_box_ljung(poniedzialek, "Logarytmiczna")
+
+box_ljung_wtorek_zwykla <- test_box_ljung(wtorek, "Zwykla")
+box_ljung_wtorek_log <- test_box_ljung(wtorek, "Logarytmiczna")
+
+box_ljung_sroda_zwykla <- test_box_ljung(sroda, "Zwykla")
+box_ljung_sroda_log <- test_box_ljung(sroda, "Logarytmiczna")
+
+box_ljung_czwartek_zwykla <- test_box_ljung(czwartek, "Zwykla")
+box_ljung_czwartek_log <- test_box_ljung(czwartek, "Logarytmiczna")
+
+box_ljung_piatek_zwykla <- test_box_ljung(piatek, "Zwykla")
+box_ljung_piatek_log <- test_box_ljung(piatek, "Logarytmiczna")
+
+
+box_ljung_zwykle <- as.data.frame(cbind(
+  Lag = box_ljung_poniedzialek_zwykla$Lag,
+  Poniedzialek = box_ljung_poniedzialek_zwykla$p_value,
+  Wtorek = box_ljung_wtorek_zwykla$p_value,
+  Sroda = box_ljung_sroda_zwykla$p_value,
+  Czwartek = box_ljung_czwartek_zwykla$p_value,
+  Piatek = box_ljung_piatek_zwykla$p_value
+))
+
+print(box_ljung_zwykle)
+
+#write_xlsx(box_ljung_zwykle, path = "box_ljung_zwykle.xlsx")
+
+box_ljung_log <- as.data.frame(cbind(
+  Lag = box_ljung_poniedzialek_log$Lag,
+  Poniedzialek = box_ljung_poniedzialek_log$p_value,
+  Wtorek = box_ljung_wtorek_log$p_value,
+  Sroda = box_ljung_sroda_log$p_value,
+  Czwartek = box_ljung_czwartek_log$p_value,
+  Piatek = box_ljung_piatek_log$p_value
+))
+
+print(box_ljung_log)
+
+#write_xlsx(box_ljung_log, path = "box_ljung_log.xlsx")
+```
+
+
+Test równości wartości oczekiwanych - bootstrapowy
+
+```{r}
+
+data_zwykla <- rbind(
+  data.frame(Value = poniedzialek$Zwykla, Day = "poniedzialek"),
+  data.frame(Value = wtorek$Zwykla, Day = "wtorek"),
+  data.frame(Value = sroda$Zwykla, Day = "sroda"),
+  data.frame(Value = czwartek$Zwykla, Day = "czwartek"),
+  data.frame(Value = piatek$Zwykla, Day = "piatek")
+)
+
+bootstrap_anova <- function(data, n_boot = 10000) {
+  # Obserwowana statystyka F z danych
+  obs_f <- summary(aov(Value ~ Day, data = data))[[1]]$`F value`[1]
+  
+  boot_f <- numeric(n_boot) 
+  
+  for (i in 1:n_boot) {
+    boot_data <- data
+    boot_data$Value <- unlist(lapply(split(data$Value, data$Day), function(x) sample(x, length(x), replace = TRUE)))
+    
+    boot_f[i] <- summary(aov(Value ~ Day, data = boot_data))[[1]]$`F value`[1]
+  }
+  
+  p_value <- mean(boot_f >= obs_f)
+  
+  return(list(obs_f = obs_f, p_value = p_value, boot_f = boot_f))
+}
+
+result_anova_zwykla <- bootstrap_anova(data_zwykla)
+print(result_anova_zwykla$obs_f) 
+print(result_anova_zwykla$p_value)  
+
+
+```
+
+```{r}
+
+data_logarytmiczna <- rbind(
+  data.frame(Value = poniedzialek$Logarytmiczna, Day = "poniedzialek"),
+  data.frame(Value = wtorek$Logarytmiczna, Day = "wtorek"),
+  data.frame(Value = sroda$Logarytmiczna, Day = "sroda"),
+  data.frame(Value = czwartek$Logarytmiczna, Day = "czwartek"),
+  data.frame(Value = piatek$Logarytmiczna, Day = "piatek")
+)
+
+result_anova_logarytmiczna <- bootstrap_anova(data_logarytmiczna)
+print(result_anova_logarytmiczna$obs_f) 
+print(result_anova_logarytmiczna$p_value)  
+
+```
+
+Anova bez bootstrapowania (zwykła):
+
+```{r}
+
+anova_result <- aov(Value ~ Day, data = data_zwykla)
+summary(anova_result)
+
+```
+
+Anova bez bootstrapowania (logarytmiczna):
+
+```{r}
+
+anova_result <- aov(Value ~ Day, data = data_logarytmiczna)
+summary(anova_result)
+
+```
+
+
+Test równości wariancji
+
+
+
+
+```{r}
+
+bootstrap_variance_test <- function(data, group1, group2, n_boot = 10000) {
+  variances <- tapply(data$Value, data$Day, var)
+  obs_var_diff <- abs(variances[group1] - variances[group2])
+
+  boot_var_diffs <- numeric(n_boot)
+
+  for (i in 1:n_boot) {
+    boot_data <- data
+    boot_data$Value <- unlist(lapply(split(data$Value, data$Day), function(x) sample(x, length(x), replace = TRUE)))
+    
+    boot_variances <- tapply(boot_data$Value, boot_data$Day, var)
+    boot_var_diffs[i] <- abs(boot_variances[group1] - boot_variances[group2])
+  }
+
+  p_value <- mean(boot_var_diffs >= obs_var_diff)
+  
+  return(p_value)
+}
+
+days <- unique(data_zwykla$Day)
+results <- matrix(NA, nrow = length(days), ncol = length(days), dimnames = list(days, days))
+
+for (i in 1:length(days)) {
+  for (j in i:length(days)) { 
+    if (i != j) {
+      p_value <- bootstrap_variance_test(data_zwykla, days[i], days[j])
+      results[i, j] <- p_value
+      results[j, i] <- p_value  
+    }
+  }
+}
+
+results_df <- as.data.frame(results)
+print(results_df)
+
+
+```
+
+```{r}
+results2 <- matrix(NA, nrow = length(days), ncol = length(days), dimnames = list(days, days))
+
+for (i in 1:length(days)) {
+  for (j in i:length(days)) {  
+    if (i != j) {
+      p_value <- bootstrap_variance_test(data_logarytmiczna, days[i], days[j])
+      results2[i, j] <- p_value
+      results2[j, i] <- p_value  
+    }
+  }
+}
+
+results_df2 <- as.data.frame(results2)
+print(results_df2)
+```
+
